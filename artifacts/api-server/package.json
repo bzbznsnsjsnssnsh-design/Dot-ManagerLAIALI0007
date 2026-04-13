@@ -16,6 +16,8 @@
     "cors": "^2",
     "drizzle-orm": "catalog:",
     "express": "^5",
+    "msedge-tts": "^2.0.4",
+    "openai": "^4.104.0",
     "pino": "^9",
     "pino-http": "^10"
   },
