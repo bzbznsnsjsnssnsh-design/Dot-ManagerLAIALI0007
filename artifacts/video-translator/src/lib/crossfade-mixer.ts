@@ -4,9 +4,11 @@ export class CrossfadeMixer {
   private active: "A" | "B" = "A";
   private _playbackRate: number = 1.0;
   private _isPlaying = false;
-  private _isPending = false;
   private _isPaused = false;
   private _currentUrl = "";
+
+  private _preloadUrl = "";
+  private _preloadReady = false;
 
   private ensureElements() {
     if (!this.audioA) {
@@ -26,7 +28,7 @@ export class CrossfadeMixer {
   }
 
   get isPlaying(): boolean {
-    return this._isPlaying || this._isPending;
+    return this._isPlaying;
   }
 
   get isPaused(): boolean {
@@ -37,77 +39,113 @@ export class CrossfadeMixer {
     return this._currentUrl;
   }
 
+  private get activeEl(): HTMLAudioElement | null {
+    return this.active === "A" ? this.audioA : this.audioB;
+  }
+
+  private get idleEl(): HTMLAudioElement | null {
+    return this.active === "A" ? this.audioB : this.audioA;
+  }
+
+  private get idleSide(): "A" | "B" {
+    return this.active === "A" ? "B" : "A";
+  }
+
+  async preload(url: string): Promise<void> {
+    this.ensureElements();
+    if (this._preloadUrl === url && this._preloadReady) return;
+    if (this._currentUrl === url) return;
+
+    const idle = this.idleEl!;
+    this._preloadUrl = url;
+    this._preloadReady = false;
+
+    idle.oncanplay = null;
+    idle.src = url;
+    idle.load();
+
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        idle.oncanplay = null;
+        if (this._preloadUrl === url) {
+          this._preloadReady = true;
+        }
+        resolve();
+      };
+      const timeout = setTimeout(done, 6000);
+      idle.oncanplay = () => {
+        clearTimeout(timeout);
+        done();
+      };
+    });
+  }
+
   async playUrl(
     url: string,
     startOffset: number = 0,
     onEnded?: () => void
   ): Promise<void> {
-    if (this._isPending && this._currentUrl === url) return;
-
     this.ensureElements();
+
+    if (this._currentUrl === url && this._isPlaying) {
+      if (startOffset > 0.1) this.seekTo(startOffset);
+      return;
+    }
+
     this._isPaused = false;
-    this._isPending = true;
-    this._currentUrl = url;
+    const isPreloaded = this._preloadUrl === url && this._preloadReady;
 
-    const next: "A" | "B" = this.active === "A" ? "B" : "A";
-    const currentEl = this.active === "A" ? this.audioA! : this.audioB!;
-    const nextEl = next === "A" ? this.audioA! : this.audioB!;
+    const current = this.activeEl!;
+    const next = this.idleEl!;
+    const nextSide = this.idleSide;
 
-    currentEl.pause();
-    currentEl.src = "";
-    currentEl.onended = null;
-    currentEl.oncanplay = null;
+    current.pause();
+    current.onended = null;
+    current.oncanplay = null;
 
-    nextEl.onended = null;
-    nextEl.oncanplay = null;
-    nextEl.src = url;
-    nextEl.playbackRate = this._playbackRate;
-    nextEl.volume = 1;
+    next.onended = null;
+    next.oncanplay = null;
 
-    nextEl.onended = () => {
+    if (!isPreloaded) {
+      next.src = url;
+      next.load();
+      await new Promise<void>((resolve) => {
+        const timeout = setTimeout(() => {
+          next.oncanplay = null;
+          resolve();
+        }, 4000);
+        next.oncanplay = () => {
+          clearTimeout(timeout);
+          next.oncanplay = null;
+          resolve();
+        };
+      });
+    } else {
+      this._preloadUrl = "";
+      this._preloadReady = false;
+    }
+
+    next.playbackRate = this._playbackRate;
+    next.volume = 1;
+
+    if (startOffset > 0.05) {
+      next.currentTime = startOffset;
+      await new Promise(r => setTimeout(r, 30));
+    }
+
+    next.onended = () => {
       this._isPlaying = false;
       this._currentUrl = "";
       if (onEnded) onEnded();
     };
 
     try {
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          nextEl.oncanplay = null;
-          resolve();
-        }, 3000);
-
-        nextEl.oncanplay = () => {
-          clearTimeout(timeout);
-          nextEl.oncanplay = null;
-          if (startOffset > 0.1) {
-            nextEl.currentTime = startOffset;
-          }
-          resolve();
-        };
-
-        nextEl.load();
-      });
-
-      await nextEl.play();
+      await next.play();
       this._isPlaying = true;
+      this._currentUrl = url;
+      this.active = nextSide;
     } catch {
       this._isPlaying = false;
-      this._currentUrl = "";
-    } finally {
-      this._isPending = false;
-    }
-
-    this.active = next;
-  }
-
-  async preload(url: string): Promise<void> {
-    this.ensureElements();
-    const idle: "A" | "B" = this.active === "A" ? "B" : "A";
-    const idleEl = idle === "A" ? this.audioA! : this.audioB!;
-    if (idleEl.src !== url && !this._isPlaying && !this._isPending) {
-      idleEl.src = url;
-      idleEl.load();
     }
   }
 
@@ -125,15 +163,14 @@ export class CrossfadeMixer {
     if (this.audioA) this.audioA.pause();
     if (this.audioB) this.audioB.pause();
     this._isPlaying = false;
-    this._isPending = false;
     this._isPaused = true;
   }
 
   resume() {
     if (this._isPaused) {
-      const current = this.active === "A" ? this.audioA : this.audioB;
-      if (current && current.src) {
-        current.play().catch(() => {});
+      const el = this.activeEl;
+      if (el && el.src) {
+        el.play().catch(() => {});
         this._isPlaying = true;
         this._isPaused = false;
       }
@@ -141,17 +178,16 @@ export class CrossfadeMixer {
   }
 
   seekTo(seconds: number) {
-    const current = this.active === "A" ? this.audioA : this.audioB;
-    if (!current || !current.src) return;
-    const dur = current.duration;
+    const el = this.activeEl;
+    if (!el || !el.src) return;
+    const dur = el.duration;
     if (!isNaN(dur) && isFinite(dur) && seconds >= 0 && seconds < dur) {
-      current.currentTime = seconds;
+      el.currentTime = seconds;
     }
   }
 
   getCurrentTime(): number {
-    const current = this.active === "A" ? this.audioA : this.audioB;
-    return current?.currentTime ?? 0;
+    return this.activeEl?.currentTime ?? 0;
   }
 
   stop() {
@@ -168,9 +204,10 @@ export class CrossfadeMixer {
       this.audioB.oncanplay = null;
     }
     this._isPlaying = false;
-    this._isPending = false;
     this._isPaused = false;
     this._currentUrl = "";
+    this._preloadUrl = "";
+    this._preloadReady = false;
     this.active = "A";
   }
 

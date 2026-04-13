@@ -429,7 +429,6 @@ export default function Home() {
           setProcessingProgress('');
           setActiveTranslation('');
           if (playingSegRef.current !== seg) {
-            mixerRef.current?.stop();
             playingSegRef.current = -1;
             finishedSegRef.current = -1;
           }
@@ -453,7 +452,7 @@ export default function Home() {
           if (futureSeg < dur) {
             if (!kickCountRef.current.has(futureSeg)) startSegJob(futureSeg);
             const futureJob = jobsRef.current.get(futureSeg);
-            if (futureJob?.status === 'completed' && futureJob.audioUrl) {
+            if (futureJob?.status === 'completed' && futureJob.audioUrl && i === 1) {
               mixerRef.current?.preload(futureJob.audioUrl);
             }
           }
@@ -476,8 +475,15 @@ export default function Home() {
             ytRef.current?.playVideo();
             setIsPlaying(true);
           }
-          if (!audioIsActive && playingSegRef.current !== seg) {
+          if (playingSegRef.current !== seg) {
             playSegAudio(seg);
+          } else if (audioIsActive && !mixerRef.current?.isPaused) {
+            const expectedAudioTime = currentTime - seg;
+            const actualAudioTime = mixerRef.current?.getCurrentTime() ?? 0;
+            const drift = actualAudioTime - expectedAudioTime;
+            if (Math.abs(drift) > 0.4) {
+              mixerRef.current?.seekTo(Math.max(0, expectedAudioTime));
+            }
           }
         } else if (freshJob.status === 'failed') {
           const count = kickCountRef.current.get(seg) ?? 0;
@@ -489,7 +495,7 @@ export default function Home() {
           }
         }
 
-        await new Promise(r => setTimeout(r, 500));
+        await new Promise(r => setTimeout(r, 300));
       }
 
       isRunningRef.current = false;
