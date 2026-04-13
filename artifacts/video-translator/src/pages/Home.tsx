@@ -321,7 +321,10 @@ export default function Home() {
     finishedSegRef.current = -1;
     if (job.translation) setActiveTranslation(job.translation);
 
-    mixer.playUrl(job.audioUrl, 0, () => {
+    const currentVideoTime = ytRef.current?.getCurrentTime() ?? seg;
+    const audioOffset = Math.max(0, currentVideoTime - seg);
+
+    mixer.playUrl(job.audioUrl, audioOffset, () => {
       finishedSegRef.current = seg;
     });
     mixer.playbackRate = manualSpeedRef.current;
