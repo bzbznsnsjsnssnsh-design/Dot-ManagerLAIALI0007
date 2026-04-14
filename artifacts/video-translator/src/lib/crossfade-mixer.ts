@@ -6,6 +6,7 @@ export class CrossfadeMixer {
   private _isPlaying = false;
   private _isPaused = false;
   private _currentUrl = "";
+  private _pendingUrl = "";
 
   private _preloadUrl = "";
   private _preloadReady = false;
@@ -28,7 +29,7 @@ export class CrossfadeMixer {
   }
 
   get isPlaying(): boolean {
-    return this._isPlaying;
+    return this._isPlaying || this._pendingUrl !== "";
   }
 
   get isPaused(): boolean {
@@ -36,7 +37,7 @@ export class CrossfadeMixer {
   }
 
   get currentUrl(): string {
-    return this._currentUrl;
+    return this._currentUrl || this._pendingUrl;
   }
 
   private get activeEl(): HTMLAudioElement | null {
@@ -54,7 +55,7 @@ export class CrossfadeMixer {
   async preload(url: string): Promise<void> {
     this.ensureElements();
     if (this._preloadUrl === url && this._preloadReady) return;
-    if (this._currentUrl === url) return;
+    if (this._currentUrl === url || this._pendingUrl === url) return;
 
     const idle = this.idleEl!;
     this._preloadUrl = url;
@@ -87,12 +88,16 @@ export class CrossfadeMixer {
   ): Promise<void> {
     this.ensureElements();
 
-    if (this._currentUrl === url && this._isPlaying) {
+    if ((this._currentUrl === url || this._pendingUrl === url) && this._isPlaying) {
       if (startOffset > 0.1) this.seekTo(startOffset);
       return;
     }
 
+    if (this._pendingUrl === url) return;
+
     this._isPaused = false;
+    this._pendingUrl = url;
+
     const isPreloaded = this._preloadUrl === url && this._preloadReady;
 
     const current = this.activeEl!;
@@ -104,16 +109,15 @@ export class CrossfadeMixer {
     current.oncanplay = null;
 
     next.onended = null;
-    next.oncanplay = null;
-
     if (!isPreloaded) {
+      next.oncanplay = null;
       next.src = url;
       next.load();
       await new Promise<void>((resolve) => {
         const timeout = setTimeout(() => {
           next.oncanplay = null;
           resolve();
-        }, 4000);
+        }, 5000);
         next.oncanplay = () => {
           clearTimeout(timeout);
           next.oncanplay = null;
@@ -121,8 +125,13 @@ export class CrossfadeMixer {
         };
       });
     } else {
+      next.oncanplay = null;
       this._preloadUrl = "";
       this._preloadReady = false;
+    }
+
+    if (this._pendingUrl !== url) {
+      return;
     }
 
     next.playbackRate = this._playbackRate;
@@ -130,7 +139,11 @@ export class CrossfadeMixer {
 
     if (startOffset > 0.05) {
       next.currentTime = startOffset;
-      await new Promise(r => setTimeout(r, 30));
+      await new Promise(r => setTimeout(r, 25));
+    }
+
+    if (this._pendingUrl !== url) {
+      return;
     }
 
     next.onended = () => {
@@ -141,11 +154,15 @@ export class CrossfadeMixer {
 
     try {
       await next.play();
-      this._isPlaying = true;
-      this._currentUrl = url;
-      this.active = nextSide;
+      if (this._pendingUrl === url) {
+        this._isPlaying = true;
+        this._currentUrl = url;
+        this._pendingUrl = "";
+        this.active = nextSide;
+      }
     } catch {
       this._isPlaying = false;
+      this._pendingUrl = "";
     }
   }
 
@@ -206,6 +223,7 @@ export class CrossfadeMixer {
     this._isPlaying = false;
     this._isPaused = false;
     this._currentUrl = "";
+    this._pendingUrl = "";
     this._preloadUrl = "";
     this._preloadReady = false;
     this.active = "A";

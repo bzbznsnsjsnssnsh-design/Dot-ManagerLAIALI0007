@@ -299,9 +299,13 @@ export default function Home() {
     } else if (e.data === YT.PlayerState.PLAYING) {
       if (!isVideoPlayingRef.current) {
         isVideoPlayingRef.current = true;
-        if (mixerRef.current?.isPaused) {
+        const currentVideoTime = ytRef.current?.getCurrentTime() ?? 0;
+        const isSeeked = lastVideoTimeRef.current >= 0 &&
+          Math.abs(currentVideoTime - lastVideoTimeRef.current) > 2;
+        if (mixerRef.current?.isPaused && !isSeeked) {
           mixerRef.current.resume();
-        } else if (!waitingRef.current) {
+        } else if (isSeeked) {
+          mixerRef.current?.stop();
           playingSegRef.current = -1;
           finishedSegRef.current = -1;
         }
