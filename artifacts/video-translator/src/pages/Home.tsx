@@ -330,6 +330,12 @@ export default function Home() {
 
     mixer.playUrl(job.audioUrl, audioOffset, () => {
       finishedSegRef.current = seg;
+    }).then(() => {
+      if (!mixer.isPlaying && playingSegRef.current === seg) {
+        playingSegRef.current = -1;
+      }
+    }).catch(() => {
+      if (playingSegRef.current === seg) playingSegRef.current = -1;
     });
     mixer.playbackRate = manualSpeedRef.current;
   }, []);
@@ -451,19 +457,29 @@ export default function Home() {
           }
         }
 
-        for (let i = 1; i <= PRELOAD_AHEAD; i++) {
-          const futureSeg = seg + SEGMENT * i;
-          if (futureSeg < dur) {
-            if (!kickCountRef.current.has(futureSeg)) startSegJob(futureSeg);
-            const futureJob = jobsRef.current.get(futureSeg);
-            if (futureJob?.status === 'completed' && futureJob.audioUrl && i === 1) {
-              mixerRef.current?.preload(futureJob.audioUrl);
+        const freshJob = jobsRef.current.get(seg);
+        const audioIsActive = mixerRef.current?.isPlaying || false;
+        const needsPlay = freshJob?.status === 'completed' && playingSegRef.current !== seg;
+
+        if (!needsPlay) {
+          for (let i = 1; i <= PRELOAD_AHEAD; i++) {
+            const futureSeg = seg + SEGMENT * i;
+            if (futureSeg < dur) {
+              if (!kickCountRef.current.has(futureSeg)) startSegJob(futureSeg);
+              const futureJob = jobsRef.current.get(futureSeg);
+              if (futureJob?.status === 'completed' && futureJob.audioUrl && i === 1) {
+                mixerRef.current?.preload(futureJob.audioUrl);
+              }
+            }
+          }
+        } else {
+          for (let i = 1; i <= PRELOAD_AHEAD; i++) {
+            const futureSeg = seg + SEGMENT * i;
+            if (futureSeg < dur && !kickCountRef.current.has(futureSeg)) {
+              startSegJob(futureSeg);
             }
           }
         }
-
-        const freshJob = jobsRef.current.get(seg);
-        const audioIsActive = mixerRef.current?.isPlaying || false;
 
         if (!freshJob || freshJob.status === 'processing') {
           if (!waitingRef.current) {

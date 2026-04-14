@@ -37,7 +37,7 @@ export class CrossfadeMixer {
   }
 
   get currentUrl(): string {
-    return this._currentUrl || this._pendingUrl;
+    return this._pendingUrl || this._currentUrl;
   }
 
   private get activeEl(): HTMLAudioElement | null {
@@ -56,6 +56,7 @@ export class CrossfadeMixer {
     this.ensureElements();
     if (this._preloadUrl === url && this._preloadReady) return;
     if (this._currentUrl === url || this._pendingUrl === url) return;
+    if (this._pendingUrl !== "") return;
 
     const idle = this.idleEl!;
     this._preloadUrl = url;
@@ -88,17 +89,19 @@ export class CrossfadeMixer {
   ): Promise<void> {
     this.ensureElements();
 
-    if ((this._currentUrl === url || this._pendingUrl === url) && this._isPlaying) {
+    if ((this._pendingUrl === url || this._currentUrl === url) && this._isPlaying) {
       if (startOffset > 0.1) this.seekTo(startOffset);
       return;
     }
-
     if (this._pendingUrl === url) return;
 
     this._isPaused = false;
     this._pendingUrl = url;
 
-    const isPreloaded = this._preloadUrl === url && this._preloadReady;
+    this._preloadUrl = "";
+    this._preloadReady = false;
+
+    const isPreloaded = false;
 
     const current = this.activeEl!;
     const next = this.idleEl!;
@@ -109,30 +112,23 @@ export class CrossfadeMixer {
     current.oncanplay = null;
 
     next.onended = null;
-    if (!isPreloaded) {
-      next.oncanplay = null;
-      next.src = url;
-      next.load();
-      await new Promise<void>((resolve) => {
-        const timeout = setTimeout(() => {
-          next.oncanplay = null;
-          resolve();
-        }, 5000);
-        next.oncanplay = () => {
-          clearTimeout(timeout);
-          next.oncanplay = null;
-          resolve();
-        };
-      });
-    } else {
-      next.oncanplay = null;
-      this._preloadUrl = "";
-      this._preloadReady = false;
-    }
+    next.oncanplay = null;
+    next.src = url;
+    next.load();
 
-    if (this._pendingUrl !== url) {
-      return;
-    }
+    await new Promise<void>((resolve) => {
+      const timeout = setTimeout(() => {
+        next.oncanplay = null;
+        resolve();
+      }, 5000);
+      next.oncanplay = () => {
+        clearTimeout(timeout);
+        next.oncanplay = null;
+        resolve();
+      };
+    });
+
+    if (this._pendingUrl !== url) return;
 
     next.playbackRate = this._playbackRate;
     next.volume = 1;
@@ -142,9 +138,7 @@ export class CrossfadeMixer {
       await new Promise(r => setTimeout(r, 25));
     }
 
-    if (this._pendingUrl !== url) {
-      return;
-    }
+    if (this._pendingUrl !== url) return;
 
     next.onended = () => {
       this._isPlaying = false;
