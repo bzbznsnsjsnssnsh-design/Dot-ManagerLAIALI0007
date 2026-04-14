@@ -481,7 +481,7 @@ export default function Home() {
             const expectedAudioTime = currentTime - seg;
             const actualAudioTime = mixerRef.current?.getCurrentTime() ?? 0;
             const drift = actualAudioTime - expectedAudioTime;
-            if (Math.abs(drift) > 0.4) {
+            if (drift < -2.0) {
               mixerRef.current?.seekTo(Math.max(0, expectedAudioTime));
             }
           }
